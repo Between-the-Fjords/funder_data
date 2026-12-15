@@ -14,28 +14,28 @@ clean_greenseeker <- function(ndvi_raw) {
     ) |>
     # Fix siteIDs
     mutate(siteID = recode(siteID,
-      # old name (replace) = valid name (do not change)
-      "Gud" = "Gudmedalen",
-      "Lav" = "Lavisdalen",
-      "Ram" = "Rambera",
-      "Ulv" = "Ulvehaugen",
-      "Skj" = "Skjelingahaugen",
-      "Alr" = "Alrust",
-      "Arh" = "Arhelleren",
-      "Fau" = "Fauske",
-      "Hog" = "Hogsete",
-      "Ovs" = "Ovstedalen",
-      "Vik" = "Vikesland",
-      "Ves" = "Veskre"
+                           # old name (replace) = valid name (do not change)
+                           "Gud" = "Gudmedalen",
+                           "Lav" = "Lavisdalen",
+                           "Ram" = "Rambera",
+                           "Ulv" = "Ulvehaugen",
+                           "Skj" = "Skjelingahaugen",
+                           "Alr" = "Alrust",
+                           "Arh" = "Arhelleren",
+                           "Fau" = "Fauske",
+                           "Hog" = "Hogsete",
+                           "Ovs" = "Ovstedalen",
+                           "Vik" = "Vikesland",
+                           "Ves" = "Veskre"
     )) |>
     # Change order of columns
     select(date, siteID, blockID, plotID, treatment, time_1 = time...8, time_2 = time...11, "1_before", "2_before", "1_after", "2_after", comment) |>
     # make long table
     rename("time_before" = time_1, "time_after" = time_2) |>
     pivot_longer(!c(date, siteID, blockID, plotID, treatment, time_before, time_after, comment),
-      names_to = c("replicate", "measurement"),
-      names_sep = "_",
-      values_to = "value"
+                 names_to = c("replicate", "measurement"),
+                 names_sep = "_",
+                 values_to = "value"
     ) |>
     mutate(time = if_else(measurement == "before", time_before, time_after)) |>
     select(date:treatment, time, measurement, replicate, value, comment) |>
@@ -73,6 +73,14 @@ clean_greenseeker <- function(ndvi_raw) {
   ndvi_clean |>
     select(-comment) |>
     left_join(weather_comments, by = c("siteID", "measurement")) |>
+    rename("removal" = "measurement") |>
+    dplyr::mutate(
+      removal = dplyr::recode_values(
+        removal,
+        "before" ~ "pre",
+        "after" ~ "post"
+      )
+    ) |>
     rename(weather = comment) %>%
     funcabization(dat = ., convert_to = "FunCaB")
 }
