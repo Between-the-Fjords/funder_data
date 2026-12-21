@@ -5,7 +5,9 @@ clean_community_2015_2021 <- function(community_2015_2021_raw) {
   comm15 <- community_2015_2021_raw |>
     mutate(blockID = if_else(blockID == "Ves5", "Ves4", blockID)) |>
     # 286 rows with species is NA because they have veg height etc.
-    filter(!is.na(species))
+    filter(!is.na(species)) |>
+    # Fau2GB received wrong treatment in 2017 and should not have been surveyed in 2018
+    filter(!(plotID == "Fau2GB" & year == 2018))
 }
 
 
