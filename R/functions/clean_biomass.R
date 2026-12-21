@@ -18,50 +18,33 @@ clean_biomass <- function(biomass_raw) {
       "VIK" = "Vikesland",
       "VES" = "Veskre"
     )) |>
-    pivot_longer(cols = c(bryophytes_g, forbs_g, graminoids_g, lichen_g), names_to = "removed_fg", values_to = "biomass") |>
+    pivot_longer(cols = c(bryophytes_g, forbs_g, graminoids_g, lichen_g), names_to = "functional_group", values_to = "biomass") |>
     # remove entries without biomass
     filter(biomass > 0) |>
-    mutate(removed_fg = case_match(
-      removed_fg,
+    mutate(functional_group = case_match(
+      functional_group,
       "bryophytes_g" ~ "B",
       "forbs_g" ~ "F",
       "graminoids_g" ~ "G",
       "lichen_g" ~ "L"
     )) |>
-    # indicate fg not in treatment (= leftover)
+    # 1 = functional group was left in the plot (including lichen and controls)
+    # 0 = regrowth of a group removed in the original treatment
     mutate(
-      no_treatment = case_when(
-        removed_fg == "L" ~ "leftover",
-        treatment == "FGB" & removed_fg %in% c("F", "G", "B") ~ "leftover",
-        treatment == "FB" & removed_fg %in% c("F", "B") ~ "leftover",
-        treatment == "GF" & removed_fg %in% c("F", "G") ~ "leftover",
-        treatment == "GB" & removed_fg %in% c("G", "B") ~ "leftover",
-        treatment == "G" & removed_fg == "G" ~ "leftover",
-        treatment == "B" & removed_fg == "B" ~ "leftover",
-        treatment == "F" & removed_fg == "F" ~ "leftover",
-        TRUE ~ NA_character_
+      remaining = case_when(
+        is.na(treatment) ~ NA_integer_,
+        functional_group == "L" ~ 1L,
+        str_detect(treatment, fixed(functional_group)) ~ 0L,
+        TRUE ~ 1L
       ),
       year = 2022,
       blockID = paste0(substr(site, 1, 3), block),
       plotID = paste0(blockID, treatment)
-    ) %>% 
+    ) %>%
     funcabization(dat = ., convert_to = "FunCaB") |>
-    select(year, siteID = site, blockID, plotID, treatment, removed_fg, biomass, no_treatment, comments)
+    select(year, siteID = site, blockID, plotID, treatment, functional_group, biomass, remaining, comments)
 }
 
-
-# biomass_clean |>
-#   mutate(treatment = factor(treatment, levels = c("C", "B", "F", "G", "FB", "GB", "GF", "FGB")),
-#          siteID = factor(siteID, levels = c("Skjelingahaugen", "Gudmedalen", "Lavisdalen", "Ulvehaugen",
-#                                             "Veskre", "Rambera", "Hogsete", "Alrust",
-#                                             "Ovstedalen", "Arhelleren", "Vikesland", "Fauske"))) %>%
-#   filter(!no_treatment %in% c("leftover"),
-#          treatment != "C") |>
-#   ggplot(aes(x = treatment, y = biomass, fill = removed_fg)) +
-#   geom_col() +
-#   scale_fill_manual(values = c("darkgreen", "violet", "lightblue3")) +
-#   facet_wrap(~ siteID) +
-#   theme_bw()
 
 
 # clean biomass removal 2022

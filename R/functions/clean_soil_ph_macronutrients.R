@@ -53,7 +53,7 @@ clean_ph_and_macronutrients <- function(bioner, uib) {
     mutate(
       value = round(value, digits = 2),
       unit = recode_values(
-        name,
+        variable,
         "pH" ~ "pH",
         "Mg" ~ "mg_per_100_g_soil",
         "P" ~ "mg_per_100_g_soil",

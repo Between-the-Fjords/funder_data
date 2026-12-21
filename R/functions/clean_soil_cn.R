@@ -41,7 +41,7 @@ make_cn <- function(cn1, cn2, cn3, cn4) {
     ) |>
     mutate(
       unit = recode_values(
-        name,
+        variable,
         "C" ~ "percent",
         "N" ~ "percent",
         "CN_ratio" ~ "ratio"),
