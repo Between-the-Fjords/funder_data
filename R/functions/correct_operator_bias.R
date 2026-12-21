@@ -46,28 +46,34 @@ TRAIT_COLS_ROOT <- c(
 #'
 #' For each other operator, estimates their effect relative to the reference only
 #' from treatments where both operator and reference measured. Avoids extrapolation
-#' and confounding between operator and treatment. Correction = raw - estimated_effect.
-#' Reference operator's values are unchanged.
+#' and confounding between operator and treatment. Reference operator's values are
+#' unchanged.
 #'
 #' @param data Data frame with root_traits_clean structure (siteID, treatment, operator, trait columns).
 #' @param trait_names Character vector of trait column names; default is RIC_TRAIT_COLS.
 #' @param reference_operator Operator used as baseline (e.g. "Michaela"). Their values
-#'   are uncorrected. Other operators are corrected by subtracting their estimated effect.
+#'   are uncorrected. Other operators are corrected relative to this reference.
 #' @param exclude_operators Character vector of operator names to exclude from fitting.
 #' @param min_subset_n Minimum rows required in shared-treatment subset to estimate effect (default 5).
-#' @param operator_model `"interaction"` fits `trait ~ siteID * treatment + treatment:operator`
-#'   and subtracts the treatment-specific operator offset per row. `"additive"` fits
-#'   `trait ~ siteID * treatment + operator` and subtracts one offset per operator.
+#' @param operator_model `"interaction"` fits `... ~ siteID * treatment + treatment:operator`
+#'   and applies a treatment-specific operator offset per row. `"additive"` fits
+#'   `... ~ siteID * treatment + operator` and applies one offset per operator.
+#' @param scale `"log"` (default) fits the model on `log(trait)` and back-transforms
+#'   multiplicatively (`exp(log(raw) - offset)`), guaranteeing strictly positive values
+#'   for right-skewed traits. `"linear"` fits on the raw scale (`raw - offset`).
 #' @return Data frame with extra columns \code{<trait>_corrected}; attributes
-#'   \code{operator_correction_effects} and \code{reference_operator}.
+#'   \code{operator_correction_effects}, \code{reference_operator},
+#'   \code{operator_correction_model}, and \code{operator_correction_scale}.
 #' @export
 apply_operator_correction <- function(data,
-                                     trait_names = RIC_TRAIT_COLS,
-                                     reference_operator = NULL,
-                                     exclude_operators = character(0),
-                                     min_subset_n = 5L,
-                                     operator_model = c("interaction", "additive")) {
+                                      trait_names = RIC_TRAIT_COLS,
+                                      reference_operator = NULL,
+                                      exclude_operators = character(0),
+                                      min_subset_n = 5L,
+                                      operator_model = c("interaction", "additive"),
+                                      scale = c("log", "linear")) {
   operator_model <- match.arg(operator_model)
+  scale <- match.arg(scale)
   op_col <- intersect(c("operator", "Operator"), names(data))[1]
   if (is.na(op_col)) return(data)
   if (op_col == "Operator") data$operator <- data$Operator
@@ -88,36 +94,44 @@ apply_operator_correction <- function(data,
     corr_name <- paste0(tr, "_corrected")
     out[[corr_name]] <- NA_real_
 
+    valid_val <- if (scale == "log") {
+      !is.na(data[[tr]]) & data[[tr]] > 0
+    } else {
+      !is.na(data[[tr]])
+    }
+
     # Reference operator: uncorrected
-    ref_idx <- which(has_op & data$operator == reference_operator & !is.na(data[[tr]]))
+    ref_idx <- which(has_op & data$operator == reference_operator & valid_val)
     out[[corr_name]][ref_idx] <- data[[tr]][ref_idx]
 
     trait_effects <- list()
 
     for (op in other_operators) {
-      op_idx <- which(has_op & data$operator == op & !is.na(data[[tr]]))
+      op_idx <- which(has_op & data$operator == op & valid_val)
       if (length(op_idx) == 0) next
 
       # Treatments where both operator and reference measured
       op_treatments <- unique(data$treatment[op_idx])
-      ref_treatments <- unique(data$treatment[has_op & data$operator == reference_operator & !is.na(data[[tr]])])
+      ref_treatments <- unique(data$treatment[ref_idx])
       shared_treatments <- intersect(op_treatments, ref_treatments)
       if (length(shared_treatments) == 0) next
 
-      subset_data <- data %>%
+      subset_data <- data |>
         dplyr::filter(
           .data$treatment %in% shared_treatments,
           .data$operator %in% c(op, reference_operator),
-          !is.na(.data[[tr]])
-        ) %>%
+          !is.na(.data[[tr]]),
+          scale != "log" | .data[[tr]] > 0
+        ) |>
         dplyr::mutate(operator = relevel(.data$operator, ref = reference_operator))
 
       if (nrow(subset_data) < min_subset_n) next
 
+      lhs <- if (scale == "log") paste0("log(", tr, ")") else tr
       form <- switch(
         operator_model,
-        interaction = stats::as.formula(paste(tr, "~ siteID * treatment + treatment:operator")),
-        additive = stats::as.formula(paste(tr, "~ siteID * treatment + operator"))
+        interaction = stats::as.formula(paste(lhs, "~ siteID * treatment + treatment:operator")),
+        additive = stats::as.formula(paste(lhs, "~ siteID * treatment + operator"))
       )
       m <- tryCatch(stats::lm(form, data = subset_data), error = function(e) NULL)
       if (is.null(m)) next
@@ -126,7 +140,11 @@ apply_operator_correction <- function(data,
         coef_name <- paste0("operator", op)
         if (!coef_name %in% names(stats::coef(m))) next
         op_effect <- stats::coef(m)[coef_name]
-        out[[corr_name]][op_idx] <- data[[tr]][op_idx] - op_effect
+        out[[corr_name]][op_idx] <- if (scale == "log") {
+          exp(log(data[[tr]][op_idx]) - op_effect)
+        } else {
+          data[[tr]][op_idx] - op_effect
+        }
         trait_effects[[op]] <- op_effect
       } else {
         op_effects_by_treatment <- list()
@@ -137,7 +155,11 @@ apply_operator_correction <- function(data,
           row_ref$operator <- reference_operator
           pred_ref <- stats::predict(m, newdata = row_ref)
           operator_offset <- pred_op - pred_ref
-          out[[corr_name]][idx] <- out[[tr]][idx] - operator_offset
+          out[[corr_name]][idx] <- if (scale == "log") {
+            exp(log(out[[tr]][idx]) - operator_offset)
+          } else {
+            out[[tr]][idx] - operator_offset
+          }
           trt <- as.character(row$treatment[[1]])
           op_effects_by_treatment[[trt]] <- operator_offset
         }
@@ -151,6 +173,7 @@ apply_operator_correction <- function(data,
   attr(out, "operator_correction_effects") <- all_effects
   attr(out, "reference_operator") <- reference_operator
   attr(out, "operator_correction_model") <- operator_model
+  attr(out, "operator_correction_scale") <- scale
   out
 }
 

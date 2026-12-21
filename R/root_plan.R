@@ -108,8 +108,9 @@ root_plan <- list(
     )
   ),
 
-  # Operator-bias corrected RIC traits (interaction model; reference operator in pipeline).
-  # See FUNDER-RIC_root_traits_operator_bias.qmd and docs/operator_bias.html for method.
+  # Operator-bias corrected RIC traits (log-scale multiplicative interaction model;
+  # reference operator in pipeline). See FUNDER-RIC_root_traits_operator_bias.qmd
+  # and docs/operator_bias.html for method.
   # root_biomass (2021) is not corrected — it has no operator in the source data.
   tar_target(
     name = root_traits_corrected,
@@ -117,7 +118,8 @@ root_plan <- list(
       root_traits_clean,
       trait_names = RIC_TRAIT_COLS,
       reference_operator = "Michaela",
-      operator_model = "interaction"
+      operator_model = "interaction",
+      scale = "log"
     )
   ),
 

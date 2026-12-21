@@ -15,7 +15,7 @@ execute:
 
 Root measurements from 2022 root ingrowth cores (RIC) were washed, weighed in the lab and the root traits were then processed with a root-scanning software by several operators. Different operators worked on different treatment plots, and exploratory analyses showed systematic differences between operators that were often larger than differences among experimental treatments or sites. Uncorrected values can therefore confound ecological interpretation. Root biomass from 2021 (`root_biomass`, standing biomass from soil cores in g/m³ using RIC core volume) is not corrected because that dataset was not measured by different operators. 
 
-We applied an operator-bias correction to the 2022 data in the cleaning pipeline (`R/root_plan.R`). One operator was chosen as the reference because they had measured all treatments in at least one block, giving overlap with every other operator on shared treatments. For each non-reference operator, treatment-specific offsets relative to the reference were estimated using only plots where both operators had measured the same treatments. The model was `trait ~ siteID * treatment + treatment:operator`; each corrected value is raw minus the predicted operator offset for that site, treatment, and operator (reference-operator values are unchanged).
+We applied an operator-bias correction to the 2022 data in the cleaning pipeline (`R/root_plan.R`). One operator was chosen as the reference because they had measured all treatments in at least one block, giving overlap with every other operator on shared treatments. For each non-reference operator, treatment-specific offsets relative to the reference were estimated on the natural-log scale using only plots where both operators had measured the same treatments. The model was `log(trait) ~ siteID * treatment + treatment:operator`; each corrected value is back-transformed multiplicatively as `exp(log(raw) - offset)` for that site, treatment, and operator (reference-operator values are unchanged, and all corrected values remain strictly positive).
 
 In the exported long-format file `FUNDER_clean_root_biomass_productivity_traits_2021-2022.csv`, raw values are in `value` and corrected values in `value_corrected`. You may use either column depending on your analysis; **we recommend `value_corrected` for 2022 RIC traits** when comparing treatments or sites. Implementation: `apply_operator_correction()` in `R/functions/correct_operator_bias.R`.
 
@@ -50,6 +50,12 @@ We report R² for each model and the **partial R² for operator** (increase in R
 4. **Apply correction.** For each row measured by that operator: corrected = raw − (predicted with actual operator − predicted with reference operator), holding site and treatment fixed. For the reference operator's rows: corrected = raw.
 
 5. **Store.** Corrected values go to `value_corrected` in the long CSV (or `<trait>_corrected` in wide format). Operators with insufficient overlap (e.g. fewer than 5 rows in shared treatments) get `NA`.
+
+**Linear (additive) vs. log-scale (multiplicative) correction.** Because root traits are strictly positive and right-skewed, subtracting a constant additive offset on the raw scale (`raw - offset`) can push small observations below zero whenever an operator's positive offset exceeds a plot's raw value. Fitting the same subset interaction model on the natural-log scale — `log(trait) ~ siteID * treatment + treatment:operator` — estimates a multiplicative factor instead:
+
+$$\text{corrected}_{\log} = \exp\big(\log(\text{raw}) - \hat{\delta}_{\text{op, trt}}\big) = \frac{\text{raw}}{\exp(\hat{\delta}_{\text{op, trt}})}$$
+
+This guarantees strictly positive corrected values, scales operator differences proportionally with sample size, and leaves the reference operator unchanged ($\hat{\delta} = 0$). Below we compare both approaches across all seven RIC traits.
 
 
 ## Data
@@ -494,9 +500,13 @@ We apply the subset-based correction with a **treatment × operator interaction*
 #| label: correction
 if (run_operator_analysis) {
   source("R/functions/correct_operator_bias.R")
-  if (exists("root_traits_corrected")) {
-    dat_corrected <- root_traits_corrected %>%
-      filter(!is.na(operator)) %>%
+  ric_traits_present <- intersect(RIC_TRAIT_COLS, names(dat))
+
+  # Pipeline correction: log-scale (multiplicative)
+  if (exists("root_traits_corrected") &&
+      identical(attr(root_traits_corrected, "operator_correction_scale"), "log")) {
+    dat_corrected_log <- root_traits_corrected |>
+      filter(!is.na(operator)) |>
       mutate(
         operator_label = factor(
           operator_display(operator),
@@ -504,12 +514,13 @@ if (run_operator_analysis) {
         )
       )
   } else {
-    dat_corrected <- apply_operator_correction(
+    dat_corrected_log <- apply_operator_correction(
       dat,
-      trait_names = intersect(RIC_TRAIT_COLS, names(dat)),
+      trait_names = ric_traits_present,
       reference_operator = ref_operator,
-      operator_model = "interaction"
-    ) %>%
+      operator_model = "interaction",
+      scale = "log"
+    ) |>
       mutate(
         operator_label = factor(
           operator_display(operator),
@@ -517,12 +528,38 @@ if (run_operator_analysis) {
         )
       )
   }
-  apply_operator_correction_local <- function(data, trait_names, reference_operator = NULL) {
+
+  # Rename log-corrected columns to *_corrected_log for side-by-side comparison
+  for (tr in ric_traits_present) {
+    dat_corrected_log[[paste0(tr, "_corrected_log")]] <-
+      dat_corrected_log[[paste0(tr, "_corrected")]]
+  }
+
+  # Linear (additive) correction for comparison
+  dat_corrected_linear <- apply_operator_correction(
+    dat,
+    trait_names = ric_traits_present,
+    reference_operator = ref_operator,
+    operator_model = "interaction",
+    scale = "linear"
+  ) |>
+    mutate(
+      operator_label = factor(
+        operator_display(operator),
+        levels = levels(dat$operator_label)
+      )
+    )
+
+  # Primary corrected table used in single-method plots/models (log-scale pipeline)
+  dat_corrected <- dat_corrected_log
+
+  apply_operator_correction_local <- function(data, trait_names, reference_operator = NULL, scale = "log") {
     apply_operator_correction(
       data,
       trait_names = intersect(RIC_TRAIT_COLS, trait_names),
       reference_operator = if (is.null(reference_operator)) ref_operator else reference_operator,
-      operator_model = "interaction"
+      operator_model = "interaction",
+      scale = scale
     )
   }
 }
@@ -598,6 +635,179 @@ if (run_operator_analysis) {
     )
 }
 ```
+
+### Comparing linear (additive) vs log-scale (multiplicative) correction
+
+A major limitation of the additive correction on the raw scale is that subtracting a constant treatment-specific offset from right-skewed, strictly positive traits produces **biologically impossible negative values** whenever an operator's positive offset is larger than a plot's raw measurement. Below we compare the linear (additive) correction against the log-scale (multiplicative) correction across all seven RIC traits.
+
+```{r}
+#| label: tbl-linear-vs-log-comparison
+if (run_operator_analysis && exists("dat_corrected_linear") && exists("dat_corrected_log")) {
+  calc_partial_r2_op <- function(df, y_col) {
+    d_sub <- df |> filter(!is.na(.data[[y_col]]), is.finite(.data[[y_col]]))
+    m0 <- lm(as.formula(paste(y_col, "~ siteID * treatment")), data = d_sub)
+    m1 <- lm(as.formula(paste(y_col, "~ siteID * treatment + operator")), data = d_sub)
+    summary(m1)$r.squared - summary(m0)$r.squared
+  }
+
+  comp_table <- map_dfr(TRAIT_COLS, function(tr) {
+    lin_col <- paste0(tr, "_corrected")
+    log_col <- paste0(tr, "_corrected_log")
+    d_tmp <- tibble(
+      siteID = dat_corrected_linear$siteID,
+      treatment = dat_corrected_linear$treatment,
+      operator = dat_corrected_linear$operator,
+      raw = dat_corrected_linear[[tr]],
+      lin = dat_corrected_linear[[lin_col]],
+      log_c = dat_corrected_log[[log_col]]
+    ) |>
+      filter(!is.na(raw), !is.na(lin), !is.na(log_c))
+
+    tibble(
+      Trait = unname(TRAIT_LABELS[tr]),
+      n = nrow(d_tmp),
+      `Neg. (linear)` = sum(d_tmp$lin < 0),
+      `Neg. (log)` = sum(d_tmp$log_c < 0),
+      `Min (raw)` = min(d_tmp$raw),
+      `Min (linear)` = min(d_tmp$lin),
+      `Min (log)` = min(d_tmp$log_c),
+      `Max (linear)` = max(d_tmp$lin),
+      `Max (log)` = max(d_tmp$log_c),
+      `Partial R² op (raw)` = calc_partial_r2_op(d_tmp, "raw"),
+      `Partial R² op (linear)` = calc_partial_r2_op(d_tmp, "lin"),
+      `Partial R² op (log)` = calc_partial_r2_op(d_tmp, "log_c")
+    )
+  })
+
+  knitr::kable(
+    comp_table,
+    digits = 4,
+    caption = "Comparison of linear (additive) vs log-scale (multiplicative) operator correction across all 2022 RIC traits. Partial R² op = variance explained by operator after accounting for site × treatment."
+  )
+}
+```
+
+**Raw vs corrected scatter plots (traits with negative values under linear correction).** The red dashed line marks zero; any point below it is physically impossible. Under the linear correction, non-reference operators shift down by a fixed constant (parallel to the 1:1 line), pushing low-value plots below zero (down to −192 g/m³/year for root productivity). Under the log-scale correction, each operator scales proportionally (ray through the origin), keeping all values strictly positive.
+
+```{r}
+#| label: fig-linear-vs-log-scatter
+#| fig-cap: "Raw vs corrected values for the four traits that become negative under linear (additive) correction, compared with log-scale (multiplicative) correction. Dashed grey line = 1:1; dashed red line = 0."
+#| fig-height: 9
+#| fig-width: 9
+if (run_operator_analysis && exists("dat_corrected_linear") && exists("dat_corrected_log")) {
+  neg_traits <- c(
+    "dry_root_turnover_g",
+    "root_productivity_g_per_m3_per_year",
+    "root_length_m",
+    "root_dry_matter_content"
+  )
+
+  scatter_df <- map_dfr(neg_traits, function(tr) {
+    bind_rows(
+      tibble(
+        plotID = dat_corrected_linear$plotID,
+        operator_label = dat_corrected_linear$operator_label,
+        trait = unname(TRAIT_LABELS[tr]),
+        raw = dat_corrected_linear[[tr]],
+        corrected = dat_corrected_linear[[paste0(tr, "_corrected")]],
+        method = "Linear (additive)"
+      ),
+      tibble(
+        plotID = dat_corrected_log$plotID,
+        operator_label = dat_corrected_log$operator_label,
+        trait = unname(TRAIT_LABELS[tr]),
+        raw = dat_corrected_log[[tr]],
+        corrected = dat_corrected_log[[paste0(tr, "_corrected_log")]],
+        method = "Log-scale (multiplicative)"
+      )
+    )
+  }) |>
+    filter(!is.na(raw), !is.na(corrected)) |>
+    mutate(
+      trait = factor(trait, levels = unname(TRAIT_LABELS[neg_traits])),
+      method = factor(method, levels = c("Linear (additive)", "Log-scale (multiplicative)"))
+    )
+
+  ggplot(scatter_df, aes(x = raw, y = corrected, colour = operator_label)) +
+    geom_hline(yintercept = 0, linetype = "dashed", colour = "#c0392b", linewidth = 0.5) +
+    geom_abline(slope = 1, intercept = 0, linetype = "dashed", colour = "gray50") +
+    geom_point(alpha = 0.75, size = 1.6) +
+    facet_grid(rows = vars(trait), cols = vars(method), scales = "free") +
+    theme_bw() +
+    labs(
+      x = "Raw value",
+      y = "Corrected value",
+      colour = "Operator",
+      title = "Linear (additive) vs log-scale (multiplicative) correction",
+      subtitle = "Points below the red dashed line (0) are biologically impossible"
+    )
+}
+```
+
+**Treatment × operator distributions: Uncorrected vs Linear vs Log-scale.** Comparing all three versions side-by-side for RIC root turnover and root productivity shows that both corrections align operator medians within each treatment, but the linear correction drags the lower tails below zero while the log-scale correction preserves positive distributions and reduces extreme upper-tail spread.
+
+```{r}
+#| label: fig-linear-vs-log-by-treatment
+#| fig-cap: "RIC root turnover and root productivity by treatment and operator: uncorrected vs linear (additive) vs log-scale (multiplicative) correction. Red dashed line = 0."
+#| fig-height: 7
+#| fig-width: 10
+if (run_operator_analysis && exists("dat_corrected_linear") && exists("dat_corrected_log")) {
+  traits_box <- c("dry_root_turnover_g", "root_productivity_g_per_m3_per_year")
+
+  box_df <- map_dfr(traits_box, function(tr) {
+    bind_rows(
+      dat_corrected_linear |>
+        transmute(
+          treatment, operator_label,
+          trait = unname(TRAIT_LABELS[tr]),
+          value = .data[[tr]],
+          version = "1. Uncorrected"
+        ),
+      dat_corrected_linear |>
+        transmute(
+          treatment, operator_label,
+          trait = unname(TRAIT_LABELS[tr]),
+          value = .data[[paste0(tr, "_corrected")]],
+          version = "2. Linear (additive)"
+        ),
+      dat_corrected_log |>
+        transmute(
+          treatment, operator_label,
+          trait = unname(TRAIT_LABELS[tr]),
+          value = .data[[paste0(tr, "_corrected_log")]],
+          version = "3. Log-scale (multiplicative)"
+        )
+    )
+  }) |>
+    filter(!is.na(value)) |>
+    mutate(
+      trait = factor(trait, levels = unname(TRAIT_LABELS[traits_box])),
+      version = factor(
+        version,
+        levels = c("1. Uncorrected", "2. Linear (additive)", "3. Log-scale (multiplicative)")
+      )
+    )
+
+  ggplot(box_df, aes(x = treatment, y = value, fill = operator_label)) +
+    geom_hline(yintercept = 0, linetype = "dashed", colour = "#c0392b", linewidth = 0.5) +
+    geom_boxplot(position = position_dodge(0.8), alpha = 0.8, outlier.alpha = 0.5) +
+    facet_grid(rows = vars(trait), cols = vars(version), scales = "free_y") +
+    theme_bw() +
+    theme(axis.text.x = element_text(angle = 45, hjust = 1)) +
+    labs(
+      x = "Treatment",
+      y = "Value",
+      fill = "Operator",
+      title = "Uncorrected vs linear (additive) vs log-scale (multiplicative) correction"
+    )
+}
+```
+
+**Conclusion on linear vs log-scale correction:** The **log-scale (multiplicative) correction is clearly preferable** for these root traits:
+
+- **Eliminates all negative values:** 0 negative values across all 7 traits, compared with 75 impossible negative values under the linear additive correction (39 in `dry_root_turnover_g`, 18 in `root_productivity_g_per_m3_per_year` down to −192 g/m³/year, 15 in `root_length_m`, and 3 in `root_dry_matter_content`).
+- **Removes operator bias just as effectively:** Residual partial R² for operator drops from 7–23% (raw) to **< 0.2%** across all traits under the log-scale correction.
+- **Matches the data-generating process:** Root mass, length, and productivity are strictly positive and right-skewed, so operator differences act multiplicatively (proportional to sample size) rather than as a constant additive shift.
 
 ## Effect of correction on treatment analysis
 
