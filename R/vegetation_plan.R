@@ -200,17 +200,37 @@ vegetation_plan <- list(
   ),
   tar_target(
     name = turf_map_corrections,
-    command = read_excel(turf_map_corrections_download)
+    command = read_excel(
+      turf_map_corrections_download,
+      sheet = "Sheet1",
+      col_types = "text"
+    )
   ),
   tar_target(
     name = turf_map_corrections_fixed,
     command = fix_turf_map_corrections(turf_map_corrections, funder_meta)
   ),
+  tar_target(
+    name = turf_map_corrections_2026,
+    command = read_excel(
+      turf_map_corrections_download,
+      sheet = "2026_corrections",
+      col_types = "text"
+    )
+  ),
+  tar_target(
+    name = turf_map_corrections_2026_fixed,
+    command = fix_turf_map_corrections(turf_map_corrections_2026, funder_meta)
+  ),
 
-  # apply turf map corrections to community data
+  # apply turf map corrections to community data (Sheet1, then 2026_corrections)
+  tar_target(
+    name = community_clean_sheet1,
+    command = apply_turf_map_corrections(community_clean, turf_map_corrections_fixed, fun_gr)
+  ),
   tar_target(
     name = community_clean_fixed,
-    command = apply_turf_map_corrections(community_clean, turf_map_corrections_fixed, fun_gr)
+    command = apply_turf_map_corrections(community_clean_sheet1, turf_map_corrections_2026_fixed, fun_gr)
   ),
 
   # community out
