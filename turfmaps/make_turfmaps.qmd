@@ -13,7 +13,7 @@ library(tarchetypes)
 library(tidyverse)
 
 # Set path to targets store (in parent directory)
-tar_config_set(store = "../_targets")
+tar_config_set(store = "../living_filesystem")
 
 make_plots <- function(dat, plot_id){
 
