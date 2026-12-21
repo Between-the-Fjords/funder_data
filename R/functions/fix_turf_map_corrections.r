@@ -121,7 +121,7 @@ fix_turf_map_corrections <- function(turf_map_corrections, funder_meta = NULL) {
 
   # Fix column names in turf_map_corrections
   turf_map_corrections_fixed <- turf_map_corrections |>
-    slice(-1) |>
+    filter(!if_all(everything(), is.na)) |>
     clean_names() |> 
     rename(
       siteID = site,
@@ -203,6 +203,11 @@ fix_turf_map_corrections <- function(turf_map_corrections, funder_meta = NULL) {
     ) |>
     # Remove rows where year_expanded is NA (these are "all" or "in general" cases that couldn't be parsed)
     filter(!is.na(year_expanded)) |>
+    # Restrict to actual survey years: 2015, 2017, 2018, 2019, 2022 (plus 2016 only for C plots)
+    filter(
+      year_expanded %in% c(2015L, 2017L, 2018L, 2019L, 2022L) |
+        (treatment == "C" & year_expanded == 2016L)
+    ) |>
     # Parse from_species and to_species to extract cover percentages
     mutate(
       # Keep original columns for verification
@@ -218,23 +223,24 @@ fix_turf_map_corrections <- function(turf_map_corrections, funder_meta = NULL) {
       # Clean from_species: remove "reduced to X%" pattern (case-insensitive, allow whitespace)
       from_species = str_remove_all(from_species, regex("reduced\\s+to\\s+\\d+\\s*%", ignore_case = TRUE)) |> str_trim(),
       
-      # Parse to_species: extract "decrease X%" or "reduced to X%" → decrease_to_cover (check this first)
-      # Allow whitespace between number and %
+      # Parse to_species: extract "decrease X%", "reduced to X%", "increased to X%", or plain "X%" (without "+")
+      # → target cover (decrease_to_cover: sets cover to X%, adding the species if absent)
       decrease_to_cover = if_else(
-        str_detect(to_species, regex("(?:decrease|reduced\\s+to)\\s+\\d+\\s*%", ignore_case = TRUE)),
+        str_detect(to_species, regex("(?:decrease|reduced\\s+to|increased?\\s+to)\\s+\\d+\\s*%", ignore_case = TRUE)) |
+          (str_detect(to_species, "\\d+\\s*%") & !str_detect(to_species, "\\+\\s*\\d+\\s*%")),
         as.numeric(str_extract(to_species, "\\d+(?=\\s*%)")),
         NA_real_
       ),
-      # Parse to_species: extract "+ X%" or "X%" → increase_to_cover (only if not a decrease or reduced)
-      # Allow whitespace between number and %
+      # Parse to_species: extract explicit "+ X%" → additive increase (increase_to_cover)
+      # Allow whitespace between "+", number, and "%"
       increase_to_cover = if_else(
-        str_detect(to_species, regex("(?:\\+\\s*)?\\d+\\s*%", ignore_case = FALSE)) & 
-        !str_detect(to_species, regex("(?:decrease|reduced)", ignore_case = TRUE)),
+        str_detect(to_species, "\\+\\s*\\d+\\s*%") &
+          !str_detect(to_species, regex("(?:decrease|reduced|increased?\\s+to)", ignore_case = TRUE)),
         as.numeric(str_extract(to_species, "\\d+(?=\\s*%)")),
         NA_real_
       ),
-      # Clean to_species: remove "+ X%", "X%", "decrease X%", and "reduced to X%" patterns (allow whitespace)
-      to_species = str_remove_all(to_species, regex("(?:\\+\\s*)?\\d+\\s*%|(?:decrease|reduced\\s+to)\\s+\\d+\\s*%", ignore_case = TRUE)) |> str_trim(),
+      # Clean to_species: remove target cover and "+ X%" / "X%" patterns (longer pattern first so "increased to" is stripped)
+      to_species = str_remove_all(to_species, regex("(?:decrease|reduced\\s+to|increased?\\s+to)\\s+\\d+\\s*%|(?:\\+\\s*)?\\d+\\s*%", ignore_case = TRUE)) |> str_trim(),
       # Fix specific case: "vio pal vio bif" in from_species when to_species is empty/NA
       # This is a mistake in the data entry - should be from_species = "vio pal", to_species = "vio bif"
       # There is only one case with this pattern (Ulv3B)
@@ -255,7 +261,8 @@ fix_turf_map_corrections <- function(turf_map_corrections, funder_meta = NULL) {
       from_species = str_replace_all(from_species, "dac glo\\?", "dac glo"),  # Remove question mark
       from_species = str_replace_all(from_species, "vio pal vio bif", "vio pal"),
       from_species = str_replace_all(from_species, "ave flex", "ave fle"),
-      from_species = str_replace_all(from_species, "nar stri", "nar str"),
+      from_species = str_replace_all(from_species, regex("nar stri", ignore_case = TRUE), "nar str"),
+      from_species = str_replace_all(from_species, regex("\\bhyp mac\\b", ignore_case = TRUE), "hype mac"),
       from_species = str_replace_all(from_species, "tarax", "tar sp"),
       from_species = str_replace_all(from_species, "des cesp", "des ces"),
       from_species = str_replace_all(from_species, "car atr og atro", "car atr og car atro"),
@@ -289,7 +296,9 @@ fix_turf_map_corrections <- function(turf_map_corrections, funder_meta = NULL) {
         })
         # Rejoin with comma and space
         paste(formatted, collapse = ", ")
-      })
+      }),
+      # Preserve uppercase NID. prefix (e.g. NID.seedling, NID.sp)
+      from_species = str_replace_all(from_species, "\\bNid\\.", "NID.")
     ) |>
     # Fix typos and standardize species names in to_species
     mutate(
@@ -330,7 +339,8 @@ fix_turf_map_corrections <- function(turf_map_corrections, funder_meta = NULL) {
       to_species = str_replace_all(to_species, "pin sax", "pim sax"),
       to_species = str_replace_all(to_species, "knau arv", "kna arv"),
       to_species = str_replace_all(to_species, "ave flex", "ave fle"),
-      to_species = str_replace_all(to_species, "nar stri", "nar str"),
+      to_species = str_replace_all(to_species, regex("nar stri", ignore_case = TRUE), "nar str"),
+      to_species = str_replace_all(to_species, regex("\\bhyp mac\\b", ignore_case = TRUE), "hype mac"),
       to_species = str_replace_all(to_species, "rub idea", "rub ida"),
       to_species = str_replace_all(to_species, "ver chae", "rub cha"),
       to_species = str_replace_all(to_species, regex("valeriana", ignore_case = TRUE), "val sam"),
@@ -360,7 +370,9 @@ fix_turf_map_corrections <- function(turf_map_corrections, funder_meta = NULL) {
         })
         # Rejoin with comma and space
         paste(formatted, collapse = ", ")
-      })
+      }),
+      # Preserve uppercase NID. prefix (e.g. NID.seedling, NID.sp)
+      to_species = str_replace_all(to_species, "\\bNid\\.", "NID.")
     ) |>
     # Mark merge cases (multiple species in from_species, single species in to_species)
     mutate(
@@ -413,9 +425,13 @@ fix_turf_map_corrections <- function(turf_map_corrections, funder_meta = NULL) {
     select(-to_species_expanded) |>
     select(siteID, blockID, plotID, treatment, year_original, year, year_expanded, from_species_original, from_species, to_species_original, to_species, decrease_from_cover, increase_to_cover, decrease_to_cover, comment, general_comment, is_merge_case) |>
     # Remove duplicates: when same plotID/year_expanded/to_species exists multiple times,
-    # remove the one with increase_to_cover == 6 (keep the one with 5% or without increase)
+    # remove the one with 6% (keep the one with 5% or without cover)
     group_by(siteID, blockID, plotID, treatment, year_expanded, to_species) |>
-    tidylog::filter(n() == 1 | increase_to_cover != 6 | is.na(increase_to_cover)) |>
+    tidylog::filter(
+      n() == 1 |
+        ((increase_to_cover != 6 | is.na(increase_to_cover)) &
+          (decrease_to_cover != 6 | is.na(decrease_to_cover)))
+    ) |>
     ungroup()
   
 
