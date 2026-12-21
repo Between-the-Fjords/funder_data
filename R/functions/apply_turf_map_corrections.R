@@ -133,7 +133,70 @@ apply_turf_map_corrections <- function(community_clean, turf_map_corrections_fix
       community_corrected <- bind_rows(non_duplicates, merged_duplicates)
     }
   }
-  
+
+  # Global and site-wide taxonomic rules:
+  # 1) All Tof.* species should always be Tof.pus across all sites and years
+  # 2) Ver.ser should always be Ver.alp at Skjelingahaugen across all years
+  community_corrected <- community_corrected |>
+    mutate(
+      global_rule_old = species,
+      species = case_when(
+        str_detect(species, "^Tof\\.") & species != "Tof.pus" ~ "Tof.pus",
+        siteID == "Skjelingahaugen" & species == "Ver.ser" ~ "Ver.alp",
+        TRUE ~ species
+      ),
+      comments = case_when(
+        global_rule_old != species & species == "Tof.pus" ~ if_else(
+          is.na(comments) | comments == "",
+          paste0("Species name changed from ", global_rule_old, " to Tof.pus (global rule)"),
+          paste0(comments, "; Species name changed from ", global_rule_old, " to Tof.pus (global rule)")
+        ),
+        global_rule_old != species & species == "Ver.alp" ~ if_else(
+          is.na(comments) | comments == "",
+          "Species name changed from Ver.ser to Ver.alp (site-wide rule at Skjelingahaugen)",
+          paste0(comments, "; Species name changed from Ver.ser to Ver.alp (site-wide rule at Skjelingahaugen)")
+        ),
+        TRUE ~ comments
+      )
+    ) |>
+    select(-global_rule_old)
+
+  # Merge any duplicate species created by global/site-wide rules
+  key_cols <- c("siteID", "blockID", "plotID", "treatment", "year", "species")
+  global_dup_keys <- community_corrected |>
+    group_by(across(all_of(key_cols))) |>
+    filter(n() > 1) |>
+    ungroup() |>
+    select(all_of(key_cols)) |>
+    distinct()
+
+  if (nrow(global_dup_keys) > 0) {
+    message("Merging ", nrow(global_dup_keys), " duplicate species groups created by global/site-wide rules")
+    other_cols <- setdiff(names(community_corrected), c(key_cols, "cover", "comments", "is_merged_species"))
+
+    merged_global_dups <- community_corrected |>
+      semi_join(global_dup_keys, by = key_cols) |>
+      group_by(across(all_of(key_cols))) |>
+      summarise(
+        cover = sum(cover, na.rm = TRUE),
+        comments = {
+          unique_comments <- unique(na.omit(comments))
+          unique_comments <- unique_comments[unique_comments != ""]
+          combined <- if (length(unique_comments) > 0) paste(unique_comments, collapse = "; ") else ""
+          merge_note <- "Species merged (duplicate after global/site-wide rule, covers summed)"
+          if (combined != "") paste0(combined, "; ", merge_note) else merge_note
+        },
+        is_merged_species = TRUE,
+        across(all_of(other_cols), ~ first(na.omit(.x))),
+        .groups = "drop"
+      )
+
+    community_corrected <- bind_rows(
+      community_corrected |> anti_join(global_dup_keys, by = key_cols),
+      merged_global_dups
+    )
+  }
+
   # Rule 2: Adjust cover for to_species (increase or decrease)
   # year_expanded: Each year from the original year range gets its own row, so corrections apply to all years
   cover_adjustments_to <- turf_map_corrections_fixed |>
@@ -167,7 +230,7 @@ apply_turf_map_corrections <- function(community_clean, turf_map_corrections_fix
            species = species_target, cover_adjustment, cover_target, increase_to_cover) |>
     distinct()
   
-  # For increase_to_cover: add missing species rows (species absent in that year)
+  # For increase_to_cover or cover_target (plain X%): add missing species rows (species absent in that year)
   if (nrow(cover_adjustments_to) > 0) {
     keys <- c("siteID", "blockID", "plotID", "treatment", "year", "species")
     
@@ -176,12 +239,13 @@ apply_turf_map_corrections <- function(community_clean, turf_map_corrections_fix
       distinct()
     
     missing_additions <- cover_adjustments_to |>
-      filter(!is.na(increase_to_cover)) |>
-      select(all_of(keys), increase_to_cover) |>
+      filter(!is.na(increase_to_cover) | !is.na(cover_target)) |>
+      select(all_of(keys)) |>
+      distinct() |>
       anti_join(existing_keys, by = keys)
     
     if (nrow(missing_additions) > 0) {
-      # Create new rows with cover starting at 0; Rule 2 below will then add increase_to_cover
+      # Create new rows with cover starting at 0; Rule 2 below will then set cover_target or add increase_to_cover
       new_rows <- missing_additions |>
         transmute(
           siteID,
@@ -214,6 +278,13 @@ apply_turf_map_corrections <- function(community_clean, turf_map_corrections_fix
           TRUE ~ cover
         ),
         comments = case_when(
+          # Newly added species/year rows for cover_target (plain X%)
+          !is.na(cover_target) & is_added_increase_row ~ if_else(
+            is.na(comments) | comments == "",
+            paste0("Species/year added and cover set to ", cover_target, "% (turf map correction)"),
+            paste0(comments, "; Species/year added and cover set to ", cover_target, "% (turf map correction)")
+          ),
+          # Existing species with cover_target
           !is.na(cover_target) ~ if_else(
             is.na(comments) | comments == "",
             paste0("Cover set to ", cover_target, "% (from ", cover_original, "%) (turf map correction)"),
@@ -245,6 +316,175 @@ apply_turf_map_corrections <- function(community_clean, turf_map_corrections_fix
     community_corrected <- community_corrected |>
       mutate(cover = if_else(cover < 0, 0, cover)) |>
       select(-cover_original, -cover_adjustment, -cover_target, -increase_to_cover)
+  }
+
+  # Cover split rule for Ulv2B:
+  # - 2019: Agr.cap has 20%, Ant.odo missing -> split Agr.cap cover equally between Agr.cap and Ant.odo
+  # - 2022: Ant.odo has 30%, Agr.cap missing -> split Ant.odo cover equally between Ant.odo and Agr.cap
+  cover_splits <- tibble::tribble(
+    ~plotID, ~year, ~source_species, ~added_species,
+    "Ulv2B", 2019, "Agr.cap", "Ant.odo",
+    "Ulv2B", 2022, "Ant.odo", "Agr.cap"
+  )
+
+  for (i in seq_len(nrow(cover_splits))) {
+    sp_plot <- cover_splits$plotID[i]
+    sp_year <- cover_splits$year[i]
+    sp_src <- cover_splits$source_species[i]
+    sp_add <- cover_splits$added_species[i]
+
+    src_row <- community_corrected |>
+      filter(plotID == sp_plot, year == sp_year, species == sp_src)
+    add_exists <- community_corrected |>
+      filter(plotID == sp_plot, year == sp_year, species == sp_add) |>
+      nrow() > 0
+
+    if (nrow(src_row) == 1 && !add_exists && !is.na(src_row$cover)) {
+      orig_cover <- src_row$cover
+      half_cover <- orig_cover / 2
+
+      community_corrected <- community_corrected |>
+        mutate(
+          cover = if_else(
+            plotID == sp_plot & year == sp_year & species == sp_src,
+            half_cover,
+            cover
+          ),
+          comments = if_else(
+            plotID == sp_plot & year == sp_year & species == sp_src,
+            if_else(
+              is.na(comments) | comments == "",
+              paste0("Cover split equally with ", sp_add, " (from ", orig_cover, "% to ", half_cover, "%) (turf map correction)"),
+              paste0(comments, "; Cover split equally with ", sp_add, " (from ", orig_cover, "% to ", half_cover, "%) (turf map correction)")
+            ),
+            comments
+          )
+        ) |>
+        bind_rows(
+          tibble::tibble(
+            siteID = src_row$siteID,
+            blockID = src_row$blockID,
+            plotID = sp_plot,
+            treatment = src_row$treatment,
+            year = sp_year,
+            species = sp_add,
+            cover = half_cover,
+            comments = paste0(
+              "Species/year added with cover ", half_cover,
+              "% (split equally from ", sp_src, " ", orig_cover, "%) (turf map correction)"
+            ),
+            is_merged_species = FALSE,
+            is_added_increase_row = TRUE
+          )
+        )
+    }
+  }
+
+  # Rule: Add missing species where no cover percentage is specified
+  # Impute cover as the mean of the 2 closest years for that species in that plot
+  # (preferably 1 year before and 1 year after; if first/last year, 2 years after/before)
+  additions_no_cover <- turf_map_corrections_fixed |>
+    filter(is.na(from_species) & !is.na(to_species)) |>
+    filter(is.na(increase_to_cover) & is.na(decrease_to_cover)) |>
+    filter(!coalesce(str_detect(comment, regex("delete", ignore_case = TRUE)), FALSE)) |>
+    select(siteID, blockID, plotID, treatment, year = year_expanded, species = to_species) |>
+    distinct()
+
+  if (nrow(additions_no_cover) > 0) {
+    keys <- c("siteID", "blockID", "plotID", "treatment", "year", "species")
+
+    existing_keys <- community_corrected |>
+      select(all_of(keys)) |>
+      distinct()
+
+    missing_no_cover <- additions_no_cover |>
+      anti_join(existing_keys, by = keys)
+
+    if (nrow(missing_no_cover) > 0) {
+      # Use pre-addition observed covers per plot and species
+      obs_covers <- community_corrected |>
+        filter(!is.na(cover)) |>
+        group_by(plotID, species, year) |>
+        summarise(cover = mean(cover, na.rm = TRUE), .groups = "drop")
+
+      imputed_rows <- missing_no_cover |>
+        rowwise() |>
+        mutate(
+          imputed = list({
+            cur_plot <- plotID
+            cur_sp <- species
+            cur_yr <- year
+
+            sp_obs <- obs_covers |>
+              filter(plotID == cur_plot, species == cur_sp, year != cur_yr)
+
+            before <- sp_obs |>
+              filter(year < cur_yr) |>
+              arrange(desc(year))
+            after <- sp_obs |>
+              filter(year > cur_yr) |>
+              arrange(year)
+
+            ref <- if (nrow(before) >= 1 && nrow(after) >= 1) {
+              bind_rows(slice(before, 1), slice(after, 1))
+            } else if (nrow(before) >= 1) {
+              slice_head(before, n = 2)
+            } else if (nrow(after) >= 1) {
+              slice_head(after, n = 2)
+            } else {
+              sp_obs[0, ]
+            }
+
+            if (nrow(ref) > 0) {
+              list(
+                cover = round(mean(ref$cover), 1),
+                ref_years = paste(sort(ref$year), collapse = ", ")
+              )
+            } else {
+              list(cover = NA_real_, ref_years = NA_character_)
+            }
+          }),
+          cover = imputed$cover,
+          ref_years = imputed$ref_years
+        ) |>
+        ungroup() |>
+        select(-imputed)
+
+      unmatched_imputations <- imputed_rows |>
+        filter(is.na(cover)) |>
+        select(-cover, -ref_years)
+
+      if (nrow(unmatched_imputations) > 0) {
+        warning(
+          "Found ", nrow(unmatched_imputations),
+          " added species without cover that have no observations in any other year of that plot. ",
+          "These were skipped. Use attr(result, 'unmatched_imputations') to review."
+        )
+        attr(community_corrected, "unmatched_imputations") <- unmatched_imputations
+      }
+
+      new_imputed_rows <- imputed_rows |>
+        filter(!is.na(cover)) |>
+        transmute(
+          siteID,
+          blockID,
+          plotID,
+          treatment,
+          year,
+          species,
+          cover,
+          comments = paste0(
+            "Species/year added with imputed cover ", cover,
+            "% (mean of ", ref_years, ") (turf map correction)"
+          ),
+          is_merged_species = FALSE,
+          is_added_increase_row = TRUE
+        )
+
+      if (nrow(new_imputed_rows) > 0) {
+        community_corrected <- bind_rows(community_corrected, new_imputed_rows)
+      }
+    }
   }
   
   # Rule 3: Decrease cover from from_species (only if decrease_from_cover is not NA)
