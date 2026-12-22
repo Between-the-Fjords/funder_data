@@ -42,7 +42,43 @@ clean_biomass <- function(biomass_raw) {
       plotID = paste0(blockID, treatment)
     ) %>%
     funcabization(dat = ., convert_to = "FunCaB") |>
-    select(year, siteID = site, blockID, plotID, treatment, functional_group, biomass, remaining, comments)
+    select(year, siteID = site, blockID, plotID, treatment, functional_group, biomass, remaining, comments) |>
+    # Add NA rows for plots not harvested in 2022 (Skj4C forgotten, Fau2GB wrong treatment, Ulv1B lost)
+    bind_rows(
+      tibble(
+        year = 2022,
+        siteID = "Skjelingahaugen",
+        blockID = "Skj4",
+        plotID = "Skj4C",
+        treatment = "C",
+        functional_group = c("B", "F", "G", "L"),
+        biomass = NA_real_,
+        remaining = 1L,
+        comments = "plot forgotten in 2022"
+      ),
+      tibble(
+        year = 2022,
+        siteID = "Fauske",
+        blockID = "Fau2",
+        plotID = "Fau2GB",
+        treatment = "GB",
+        functional_group = c("B", "F", "G", "L"),
+        biomass = NA_real_,
+        remaining = c(0L, 1L, 0L, 1L),
+        comments = "No longer analysed due to mistake in 2017"
+      ),
+      tibble(
+        year = 2022,
+        siteID = "Ulvehaugen",
+        blockID = "Ulv1",
+        plotID = "Ulv1B",
+        treatment = "B",
+        functional_group = c("B", "F", "G", "L"),
+        biomass = NA_real_,
+        remaining = c(0L, 1L, 1L, 1L),
+        comments = "plot lost in 2020"
+      )
+    )
 }
 
 
@@ -107,9 +143,13 @@ clean_biomass_22 <- function(biomass_22_raw) {
         "Veskre"          ~ 4,
         "Vikesland"       ~ 2,
         .default = NA_real_
+      ),
+      remark = case_when(
+        plotID == "Ulv1B" ~ "plot lost in 2020",
+        plotID == "Fau2FGB" & removed_functional_group == "F" & is.na(biomass) ~ "missing biomass",
+        TRUE ~ remark
       )
-    ) %>%
-    funcabization(dat = ., convert_to = "FunCaB") |>
+    ) |>
     select(
       year,
       date,
@@ -154,5 +194,110 @@ clean_biomass_removal <- function(biomass_removal_raw) {
     select(-is_hog1xc_g) |>
     # plotID must match treatment (GF, not FG)
     mutate(plotID = paste0(blockID, treatment)) |>
+    # Gud12FB and Hog3FB in 2019 had G instead of B / F (likely wrong label)
+    # Lav4G (B) and Ram8G (F) in 2019 were mislabelled treatments (should be Lav4B and Ram8F)
+    mutate(
+      is_gud12fb_g = plotID == "Gud12FB" & year == 2019 & removed_fg == "G",
+      is_hog3fb_g = plotID == "Hog3FB" & year == 2019 & removed_fg == "G",
+      is_lav4g_b = plotID == "Lav4G" & year == 2019 & removed_fg == "B",
+      is_ram8g_f = plotID == "Ram8G" & year == 2019 & removed_fg == "F",
+      treatment = case_when(
+        is_lav4g_b ~ "B",
+        is_ram8g_f ~ "F",
+        TRUE ~ treatment
+      ),
+      plotID = case_when(
+        is_lav4g_b ~ "Lav4B",
+        is_ram8g_f ~ "Ram8F",
+        TRUE ~ plotID
+      ),
+      removed_fg = case_when(
+        is_gud12fb_g ~ "B",
+        is_hog3fb_g ~ "F",
+        TRUE ~ removed_fg
+      ),
+      functional_group = case_when(
+        is_gud12fb_g ~ "bryophytes",
+        is_hog3fb_g ~ "forbs",
+        TRUE ~ functional_group
+      ),
+      remark = case_when(
+        is_gud12fb_g | is_hog3fb_g ~ "wrong label in raw data (was G)",
+        is_lav4g_b ~ "wrong label in raw data (was Lav4G)",
+        is_ram8g_f ~ "wrong label in raw data (was Ram8G)",
+        TRUE ~ remark
+      )
+    ) |>
+    select(-is_gud12fb_g, -is_hog3fb_g, -is_lav4g_b, -is_ram8g_f) |>
+    # Ovs1B 2019 was cut as FB: drop the F row and move the remark to the B row
+    filter(!(plotID == "Ovs1B" & year == 2019 & removed_fg == "F")) |>
+    mutate(
+      remark = if_else(plotID == "Ovs1B" & year == 2019 & removed_fg == "B", "got cut as FB", remark)
+    ) |>
+    # Fau2GB received wrong treatment in 2017: set 2019 biomass to NA and add NA rows for 2018, 2020, 2021
+    mutate(
+      date = if_else(plotID == "Fau2GB" & year == 2019, as.Date(NA), date),
+      biomass = if_else(plotID == "Fau2GB" & year == 2019, NA_real_, biomass),
+      name = if_else(plotID == "Fau2GB" & year == 2019, NA_character_, name),
+      remark = if_else(
+        plotID == "Fau2GB" & year == 2019,
+        "No longer analysed due to mistake in 2017",
+        remark
+      )
+    ) |>
+    bind_rows(
+      tidyr::crossing(
+        year = c(2018, 2020, 2021),
+        removed_fg = c("B", "G")
+      ) |>
+        mutate(
+          date = as.Date(NA),
+          siteID = "Fauske",
+          blockID = "Fau2",
+          plotID = "Fau2GB",
+          treatment = "GB",
+          round = 1,
+          biomass = NA_real_,
+          temperature_level = "boreal",
+          precipitation_level = 1,
+          functional_group = NA_character_,
+          name = NA_character_,
+          remark = "No longer analysed due to mistake in 2017"
+        ),
+      # Ulv1B was lost after 2019: add NA rows for 2020 and 2021 matching 2022
+      tibble(
+        year = c(2020, 2021),
+        date = as.Date(NA),
+        siteID = "Ulvehaugen",
+        blockID = "Ulv1",
+        plotID = "Ulv1B",
+        treatment = "B",
+        removed_fg = "B",
+        round = 1,
+        biomass = NA_real_,
+        temperature_level = "alpine",
+        precipitation_level = 1,
+        functional_group = NA_character_,
+        name = NA_character_,
+        remark = "plot lost in 2020"
+      ),
+      # Lav3FGB 2018 is missing graminoid biomass in raw data: add NA row
+      tibble(
+        year = 2018,
+        date = as.Date("2018-08-14"),
+        siteID = "Lavisdalen",
+        blockID = "Lav3",
+        plotID = "Lav3FGB",
+        treatment = "FGB",
+        removed_fg = "G",
+        round = 1,
+        biomass = NA_real_,
+        temperature_level = "alpine",
+        precipitation_level = 2,
+        functional_group = "graminoids",
+        name = NA_character_,
+        remark = "missing biomass"
+      )
+    ) |>
     arrange(year, siteID, plotID, round)
 }
