@@ -189,6 +189,26 @@ clean_biomass_removal <- function(biomass_removal_raw) {
     select(-is_hog1xc_g) |>
     # plotID must match treatment (GF, not FG)
     mutate(plotID = paste0(blockID, treatment)) |>
+    # Gud12FB and Hog3FB in 2019 had G instead of B / F (likely wrong label)
+    mutate(
+      is_gud12fb_g = plotID == "Gud12FB" & year == 2019 & removed_fg == "G",
+      is_hog3fb_g = plotID == "Hog3FB" & year == 2019 & removed_fg == "G",
+      removed_fg = case_when(
+        is_gud12fb_g ~ "B",
+        is_hog3fb_g ~ "F",
+        TRUE ~ removed_fg
+      ),
+      functional_group = case_when(
+        is_gud12fb_g ~ "bryophytes",
+        is_hog3fb_g ~ "forbs",
+        TRUE ~ functional_group
+      ),
+      remark = case_when(
+        is_gud12fb_g | is_hog3fb_g ~ "wrong label in raw data (was G)",
+        TRUE ~ remark
+      )
+    ) |>
+    select(-is_gud12fb_g, -is_hog3fb_g) |>
     # Fau2GB received wrong treatment in 2017: set 2019 biomass to NA and add NA rows for 2018, 2020, 2021
     mutate(
       date = if_else(plotID == "Fau2GB" & year == 2019, as.Date(NA), date),
@@ -252,6 +272,23 @@ clean_biomass_removal <- function(biomass_removal_raw) {
         functional_group = NA_character_,
         name = NA_character_,
         remark = "biomass in plot not removed"
+      ),
+      # Lav3FGB 2018 is missing graminoid biomass in raw data: add NA row
+      tibble(
+        year = 2018,
+        date = as.Date("2018-08-14"),
+        siteID = "Lavisdalen",
+        blockID = "Lav3",
+        plotID = "Lav3FGB",
+        treatment = "FGB",
+        removed_fg = "G",
+        round = 1,
+        biomass = NA_real_,
+        temperature_level = "alpine",
+        precipitation_level = 2,
+        functional_group = "graminoids",
+        name = NA_character_,
+        remark = "missing biomass"
       )
     ) |>
     arrange(year, siteID, plotID, round)
