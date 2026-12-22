@@ -154,5 +154,36 @@ clean_biomass_removal <- function(biomass_removal_raw) {
     select(-is_hog1xc_g) |>
     # plotID must match treatment (GF, not FG)
     mutate(plotID = paste0(blockID, treatment)) |>
+    # Fau2GB received wrong treatment in 2017: set 2019 biomass to NA and add NA rows for 2018, 2020, 2021
+    mutate(
+      date = if_else(plotID == "Fau2GB" & year == 2019, as.Date(NA), date),
+      biomass = if_else(plotID == "Fau2GB" & year == 2019, NA_real_, biomass),
+      name = if_else(plotID == "Fau2GB" & year == 2019, NA_character_, name),
+      remark = if_else(
+        plotID == "Fau2GB" & year == 2019,
+        "No longer analysed due to mistake in 2017",
+        remark
+      )
+    ) |>
+    bind_rows(
+      tidyr::crossing(
+        year = c(2018, 2020, 2021),
+        removed_fg = c("B", "G")
+      ) |>
+        mutate(
+          date = as.Date(NA),
+          siteID = "Fauske",
+          blockID = "Fau2",
+          plotID = "Fau2GB",
+          treatment = "GB",
+          round = 1,
+          biomass = NA_real_,
+          temperature_level = "boreal",
+          precipitation_level = 1,
+          functional_group = NA_character_,
+          name = NA_character_,
+          remark = "No longer analysed due to mistake in 2017"
+        )
+    ) |>
     arrange(year, siteID, plotID, round)
 }
