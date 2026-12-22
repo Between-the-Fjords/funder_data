@@ -42,7 +42,21 @@ clean_biomass <- function(biomass_raw) {
       plotID = paste0(blockID, treatment)
     ) %>%
     funcabization(dat = ., convert_to = "FunCaB") |>
-    select(year, siteID = site, blockID, plotID, treatment, functional_group, biomass, remaining, comments)
+    select(year, siteID = site, blockID, plotID, treatment, functional_group, biomass, remaining, comments) |>
+    # Skj4C was forgotten in 2022: add NA rows for all functional groups
+    bind_rows(
+      tibble(
+        year = 2022,
+        siteID = "Skjelingahaugen",
+        blockID = "Skj4",
+        plotID = "Skj4C",
+        treatment = "C",
+        functional_group = c("B", "F", "G", "L"),
+        biomass = NA_real_,
+        remaining = 1L,
+        comments = "plot forgotten"
+      )
+    )
 }
 
 
