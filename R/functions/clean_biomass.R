@@ -236,6 +236,23 @@ clean_biomass_removal <- function(biomass_removal_raw) {
         functional_group = NA_character_,
         name = NA_character_,
         remark = "plot lost in 2020"
+      ),
+      # Lav4B and Ram8F were not removed in 2019: add NA rows
+      tibble(
+        year = 2019,
+        date = as.Date(NA),
+        siteID = c("Lavisdalen", "Rambera"),
+        blockID = c("Lav4", "Ram8"),
+        plotID = c("Lav4B", "Ram8F"),
+        treatment = c("B", "F"),
+        removed_fg = c("B", "F"),
+        round = 1,
+        biomass = NA_real_,
+        temperature_level = c("alpine", "sub-alpine"),
+        precipitation_level = c(2, 3),
+        functional_group = NA_character_,
+        name = NA_character_,
+        remark = "biomass in plot not removed"
       )
     ) |>
     arrange(year, siteID, plotID, round)
