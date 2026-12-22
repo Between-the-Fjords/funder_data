@@ -183,7 +183,24 @@ clean_biomass_removal <- function(biomass_removal_raw) {
           functional_group = NA_character_,
           name = NA_character_,
           remark = "No longer analysed due to mistake in 2017"
-        )
+        ),
+      # Ulv1B was lost after 2019: add NA rows for 2020 and 2021 matching 2022
+      tibble(
+        year = c(2020, 2021),
+        date = as.Date(NA),
+        siteID = "Ulvehaugen",
+        blockID = "Ulv1",
+        plotID = "Ulv1B",
+        treatment = "B",
+        removed_fg = "B",
+        round = 1,
+        biomass = NA_real_,
+        temperature_level = "alpine",
+        precipitation_level = 1,
+        functional_group = NA_character_,
+        name = NA_character_,
+        remark = "plot lost"
+      )
     ) |>
     arrange(year, siteID, plotID, round)
 }
