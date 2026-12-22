@@ -229,6 +229,11 @@ clean_biomass_removal <- function(biomass_removal_raw) {
       )
     ) |>
     select(-is_gud12fb_g, -is_hog3fb_g, -is_lav4g_b, -is_ram8g_f) |>
+    # Ovs1B 2019 was cut as FB: drop the F row and move the remark to the B row
+    filter(!(plotID == "Ovs1B" & year == 2019 & removed_fg == "F")) |>
+    mutate(
+      remark = if_else(plotID == "Ovs1B" & year == 2019 & removed_fg == "B", "got cut as FB", remark)
+    ) |>
     # Fau2GB received wrong treatment in 2017: set 2019 biomass to NA and add NA rows for 2018, 2020, 2021
     mutate(
       date = if_else(plotID == "Fau2GB" & year == 2019, as.Date(NA), date),
