@@ -144,8 +144,7 @@ clean_biomass_22 <- function(biomass_22_raw) {
         "Vikesland"       ~ 2,
         .default = NA_real_
       )
-    ) %>%
-    funcabization(dat = ., convert_to = "FunCaB") |>
+    ) |>
     select(
       year,
       date,
