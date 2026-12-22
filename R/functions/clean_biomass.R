@@ -43,7 +43,7 @@ clean_biomass <- function(biomass_raw) {
     ) %>%
     funcabization(dat = ., convert_to = "FunCaB") |>
     select(year, siteID = site, blockID, plotID, treatment, functional_group, biomass, remaining, comments) |>
-    # Skj4C was forgotten in 2022: add NA rows for all functional groups
+    # Add NA rows for plots not harvested in 2022 (Skj4C forgotten, Fau2GB wrong treatment, Ulv1B lost)
     bind_rows(
       tibble(
         year = 2022,
@@ -54,7 +54,29 @@ clean_biomass <- function(biomass_raw) {
         functional_group = c("B", "F", "G", "L"),
         biomass = NA_real_,
         remaining = 1L,
-        comments = "plot forgotten"
+        comments = "plot forgotten in 2022"
+      ),
+      tibble(
+        year = 2022,
+        siteID = "Fauske",
+        blockID = "Fau2",
+        plotID = "Fau2GB",
+        treatment = "GB",
+        functional_group = c("B", "F", "G", "L"),
+        biomass = NA_real_,
+        remaining = c(0L, 1L, 0L, 1L),
+        comments = "No longer analysed due to mistake in 2017"
+      ),
+      tibble(
+        year = 2022,
+        siteID = "Ulvehaugen",
+        blockID = "Ulv1",
+        plotID = "Ulv1B",
+        treatment = "B",
+        functional_group = c("B", "F", "G", "L"),
+        biomass = NA_real_,
+        remaining = c(0L, 1L, 1L, 1L),
+        comments = "plot lost in 2020"
       )
     )
 }
@@ -213,7 +235,7 @@ clean_biomass_removal <- function(biomass_removal_raw) {
         precipitation_level = 1,
         functional_group = NA_character_,
         name = NA_character_,
-        remark = "plot lost"
+        remark = "plot lost in 2020"
       )
     ) |>
     arrange(year, siteID, plotID, round)
